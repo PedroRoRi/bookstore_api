@@ -1,0 +1,271 @@
+openapi: 3.0.3
+info:
+  title: Readify Bookstore API
+  version: 1.0.0
+  description: |
+    API RESTful para gestionar el catálogo de libros y autores de Readify Ltd.
+
+    - Los recursos son sustantivos en plural (`/books`, `/authors`).
+    - Los verbos HTTP indican la acción; los códigos de estado indican el resultado.
+    - Todos los errores usan el mismo formato (`Error`).
+    - Cada respuesta incluye la cabecera `X-Request-ID` para rastrear peticiones en los logs.
+servers:
+  - url: http://localhost:10000
+    description: Local
+  - url: https://readify-bookstore-api.onrender.com
+    description: Producción / staging (Render)
+tags:
+  - name: Books
+    description: Gestión de libros
+  - name: Authors
+    description: Consulta de autores
+  - name: Operations
+    description: Salud y métricas de la API
+
+paths:
+  /books:
+    get:
+      tags: [Books]
+      summary: Listar libros
+      operationId: listBooks
+      parameters:
+        - name: author_id
+          in: query
+          required: false
+          description: Filtra los libros de un autor
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Lista de libros (puede estar vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+    post:
+      tags: [Books]
+      summary: Añadir un libro
+      operationId: createBook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookInput" }
+            example:
+              title: El Aleph
+              author_id: 1
+              year: 1949
+              isbn: "9780142437889"
+              price: 39.5
+      responses:
+        "201":
+          description: Libro creado
+          headers:
+            Location:
+              description: URI del nuevo recurso
+              schema: { type: string, example: /books/3 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+
+  /books/{id}:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [Books]
+      summary: Recuperar un libro
+      operationId: getBook
+      responses:
+        "200":
+          description: El libro solicitado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [Books]
+      summary: Reemplazar los detalles de un libro
+      description: Reemplazo completo. `title` y `author_id` son obligatorios; los opcionales que no se envíen quedan en `null`.
+      operationId: replaceBook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookInput" }
+      responses:
+        "200":
+          description: Libro actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [Books]
+      summary: Modificar parcialmente un libro
+      description: Actualiza solo los campos enviados (al menos uno).
+      operationId: patchBook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookPatch" }
+            example: { price: 49.9 }
+      responses:
+        "200":
+          description: Libro actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Books]
+      summary: Eliminar un libro
+      operationId: deleteBook
+      responses:
+        "204":
+          description: Libro eliminado (sin contenido)
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /authors:
+    get:
+      tags: [Authors]
+      summary: Listar autores
+      operationId: listAuthors
+      responses:
+        "200":
+          description: Lista de autores
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Author" }
+
+  /health:
+    get:
+      tags: [Operations]
+      summary: Estado de la API
+      description: Usado por Render, GitHub Actions y monitores de uptime.
+      operationId: getHealth
+      responses:
+        "200":
+          description: La API está operativa
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /metrics:
+    get:
+      tags: [Operations]
+      summary: Métricas básicas de peticiones
+      operationId: getMetrics
+      responses:
+        "200":
+          description: Contadores desde el último arranque
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Metrics" }
+
+components:
+  parameters:
+    BookId:
+      name: id
+      in: path
+      required: true
+      description: Identificador del libro
+      schema: { type: integer, minimum: 1 }
+  responses:
+    NotFound:
+      description: El recurso no existe
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error: { code: not_found, message: No existe el libro con id 99 }
+    ValidationError:
+      description: Datos de entrada inválidos
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            error:
+              code: validation_error
+              message: Los datos enviados no son válidos
+              details:
+                - { field: title, message: Campo obligatorio }
+  schemas:
+    Book:
+      type: object
+      required: [id, title, author_id]
+      properties:
+        id: { type: integer, example: 3 }
+        title: { type: string, maxLength: 200, example: El Aleph }
+        author_id: { type: integer, example: 1 }
+        year: { type: integer, nullable: true, example: 1949 }
+        isbn: { type: string, nullable: true, minLength: 10, maxLength: 17, example: "9780142437889" }
+        price: { type: number, nullable: true, minimum: 0, example: 39.5 }
+    BookInput:
+      type: object
+      additionalProperties: false
+      required: [title, author_id]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        author_id: { type: integer, minimum: 1, description: Debe existir en /authors }
+        year: { type: integer, nullable: true, minimum: 1 }
+        isbn: { type: string, nullable: true, minLength: 10, maxLength: 17 }
+        price: { type: number, nullable: true, minimum: 0 }
+    BookPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        author_id: { type: integer, minimum: 1 }
+        year: { type: integer, nullable: true, minimum: 1 }
+        isbn: { type: string, nullable: true, minLength: 10, maxLength: 17 }
+        price: { type: number, nullable: true, minimum: 0 }
+    Author:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, example: 1 }
+        name: { type: string, example: Gabriel García Márquez }
+        country: { type: string, example: Colombia }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: validation_error }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+    Health:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+        version: { type: string, example: 1.0.0 }
+        uptime_seconds: { type: number, example: 123.4 }
+    Metrics:
+      type: object
+      properties:
+        uptime_seconds: { type: number }
+        requests_total: { type: integer }
+        requests_by_status:
+          type: object
+          additionalProperties: { type: integer }
+          example: { 2xx: 10, 4xx: 2 }
+        requests_by_route:
+          type: object
+          additionalProperties: { type: integer }
+        avg_duration_ms: { type: number }

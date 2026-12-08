@@ -1,0 +1,82 @@
+name: CI/CD - Readify Bookstore API
+
+on:
+  pull_request:
+  push:
+    branches: [ master, main ]
+
+jobs:
+  test:
+    name: Install, test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Unit tests (pytest)
+        run: python -m pytest -q
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Newman
+        run: npm install -g newman
+
+      - name: Start API in background and wait for /health
+        run: |
+          PORT=10000 python app.py > server.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -sf http://localhost:10000/health && break
+            sleep 1
+          done
+          curl -sSf http://localhost:10000/health
+
+      - name: Run Postman collection with Newman
+        run: newman run postman/bookstore.postman_collection.json -e postman/local.postman_environment.json
+
+      - name: Show server log (on failure)
+        if: failure()
+        run: cat server.log
+
+  deploy:
+    name: Deploy to Render
+    needs: test
+    # Solo al fusionar/subir a la rama principal, nunca en pull requests
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy hook
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::warning::Falta el secreto RENDER_DEPLOY_HOOK; se omite el despliegue."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK"
+
+      - name: Smoke test of the deployed API
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "::warning::Falta la variable API_URL; se omite el smoke test."
+            exit 0
+          fi
+          # Render tarda en construir y puede estar "dormido": reintentos hasta ~3 min
+          for i in $(seq 1 18); do
+            if curl -sf "$API_URL/health"; then echo; echo "API desplegada OK"; exit 0; fi
+            sleep 10
+          done
+          echo "La API no respondió a tiempo en $API_URL/health"; exit 1
